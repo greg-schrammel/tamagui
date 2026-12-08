@@ -116,6 +116,34 @@ export function moduleSpecifiersFromAst(ast: unknown): MetroModuleSpecifier[] {
     .map(([specifier, isESMImport]) => ({ specifier, isESMImport }))
 }
 
+type CreateDefaultContext = (
+  context: Record<string, any>,
+  dependency: unknown
+) => Record<string, any>
+
+function loadCreateDefaultContext(
+  requireFromProject: NodeJS.Require,
+  version: string,
+  resolver: Record<string, any>
+): CreateDefaultContext {
+  // metro 0.88 removed createDefaultContext: its resolve redirects module paths
+  // itself and reads these two package exports flags off the context instead
+  if (version.startsWith('0.88.')) {
+    return (context, dependency) => ({
+      ...context,
+      dependency,
+      unstable_applyBrowserSpecAfterExports:
+        resolver.unstable_applyBrowserSpecAfterExports ?? true,
+      unstable_resolveExportsFromPackageRoot:
+        resolver.unstable_resolveExportsFromPackageRoot ?? true,
+    })
+  }
+  const createDefaultContextModule = requireFromProject(
+    'metro-resolver/private/createDefaultContext'
+  )
+  return createDefaultContextModule.default ?? createDefaultContextModule
+}
+
 export function createMetroCompilerResolver(config: MetroResolverConfig): {
   version: string
   resolve(
@@ -128,19 +156,19 @@ export function createMetroCompilerResolver(config: MetroResolverConfig): {
   const resolverPackage = requireFromProject('metro-resolver/package.json') as {
     version: string
   }
-  if (!/^0\.8[4-7]\./.test(resolverPackage.version)) {
+  if (!/^0\.8[4-8]\./.test(resolverPackage.version)) {
     throw new Error(
-      `@tamagui/metro-plugin requires the Metro 0.84 to 0.87 resolver contract, found ${resolverPackage.version}`
+      `@tamagui/metro-plugin requires the Metro 0.84 to 0.88 resolver contract, found ${resolverPackage.version}`
     )
   }
   const resolverModule = requireFromProject('metro-resolver')
   const metroResolve: MetroResolve = resolverModule.resolve
-  const createDefaultContextModule = requireFromProject(
-    'metro-resolver/private/createDefaultContext'
-  )
-  const createDefaultContext =
-    createDefaultContextModule.default ?? createDefaultContextModule
   const resolver = config.resolver ?? {}
+  const createDefaultContext = loadCreateDefaultContext(
+    requireFromProject,
+    resolverPackage.version,
+    resolver
+  )
   // expo's dev server adds tsconfig paths to the resolver after metro.config.js
   // runs, so the config this plugin receives never carries them. like expo, read
   // only the project's own config and keep going when it cannot be parsed

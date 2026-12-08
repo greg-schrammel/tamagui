@@ -71,6 +71,49 @@ test('accepts the metro 0.87 resolver that expo sdk 58 ships', async () => {
   ).toMatchObject({ resolvedId: await realpath(join(dir, 'other.tsx')), external: false })
 })
 
+test('builds the resolution context itself on metro 0.88', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tamagui-metro-resolver-'))
+  directories.push(dir)
+  // 0.88 ships no createDefaultContext, so this resolver only answers when the
+  // plugin passed the dependency and both package exports flags itself
+  const resolverDir = join(dir, 'node_modules/metro-resolver')
+  await mkdir(resolverDir, { recursive: true })
+  await writeFile(join(dir, 'package.json'), '{}')
+  await writeFile(join(dir, 'app.tsx'), '')
+  await writeFile(join(dir, 'other.tsx'), '')
+  await writeFile(
+    join(resolverDir, 'package.json'),
+    JSON.stringify({ name: 'metro-resolver', version: '0.88.1', main: 'index.js' })
+  )
+  await writeFile(
+    join(resolverDir, 'index.js'),
+    `const { dirname, join } = require('node:path')
+module.exports.resolve = (context, specifier) => {
+  if (
+    context.dependency?.name !== specifier ||
+    context.unstable_applyBrowserSpecAfterExports !== false ||
+    context.unstable_resolveExportsFromPackageRoot !== true
+  ) {
+    throw new Error('unexpected resolution context')
+  }
+  return { type: 'sourceFile', filePath: join(dirname(context.originModulePath), specifier + '.tsx') }
+}`
+  )
+
+  const resolver = createMetroCompilerResolver({
+    projectRoot: dir,
+    resolver: { unstable_applyBrowserSpecAfterExports: false },
+  })
+  expect(resolver.version).toBe('0.88.1')
+  expect(
+    resolver.resolve(
+      join(dir, 'app.tsx'),
+      { specifier: './other', isESMImport: true },
+      'ios'
+    )
+  ).toMatchObject({ resolvedId: await realpath(join(dir, 'other.tsx')), external: false })
+})
+
 test('resolves exported subpaths of symlinked packages without accepting broken paths', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'tamagui-metro-resolver-'))
   directories.push(dir)
